@@ -111,12 +111,29 @@ void EventBuffer::logMsg(LogSeverity sev, const char *msg) const
 // Registration
 // ---------------------------------------------------------------------------
 
+// ⚠ THE CONTROL PLANE WAITS FOR THE MERGER'S DRAIN. While it drains (drainAll, on its own thread) the merger reads
+// the source table and the rings; registration and deregistration write the table, and resume() clears the rings and
+// the index. A Paused buffer's merger may still be draining: start() with no sources pauses at once, and pause() stops
+// waiting for the drain after pause_drain_timeout_ms. Waiting here until the merger has parked orders every read of
+// its drain before the control thread's writes: it stores drained_ with release once the drain is done, and this
+// loads it with acquire. Once parked, the merger reads nothing until resume() wakes it, which publishes the table
+// through draining_ (release) as before.
+// Only the control plane calls this (registerSource, deregisterSource, resume); the producer path never does, so it
+// costs producers nothing. The wait is the rest of one drain: microseconds after start(), at most the remainder of a
+// drain pause() gave up on.
+void EventBuffer::awaitMergerParked() const noexcept {
+    if (state_.load(std::memory_order_acquire) != BufferState::Paused) return;
+    while (running_.load(std::memory_order_acquire) && !drained_.load(std::memory_order_acquire))
+        std::this_thread::yield();
+}
+
 SourceId EventBuffer::registerSource(SourceConfig cfg) {
     auto st = state_.load(std::memory_order_acquire);
     assert((st == BufferState::Idle || st == BufferState::Paused)
            && "registerSource requires Idle or Paused state");
     if (st != BufferState::Idle && st != BufferState::Paused)
         return kInvalidSourceId;
+    awaitMergerParked();
 
     // Find a free slot: prefer reusing a deregistered slot, then extend hwm.
     SourceId id = kInvalidSourceId;
@@ -168,6 +185,7 @@ void EventBuffer::deregisterSource(SourceId id) {
 
     int idx = findSlotIndex(id);
     if (idx < 0) return;  // already deregistered or invalid — no-op
+    awaitMergerParked();
 
     // Preserve this source's totals for the rest of the session before the ring
     // (and its stats) are freed, so the resource monitor keeps showing them.
@@ -712,6 +730,7 @@ void EventBuffer::resume() {
         logMsg(LogSeverity::Warn, "EventBuffer: resume refused while a capture window is live");
         return;
     }
+    awaitMergerParked();   // the rings and the index are cleared below
 
     // Refuse to resume with no sources — stay Paused until at least one
     // source registers, at which point registerSource() auto-resumes.

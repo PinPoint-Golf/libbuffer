@@ -277,6 +277,8 @@ private:
     std::function<void(const char *)> m_threadRegisterHook;
 
     void logMsg(LogSeverity sev, const char *msg) const;
+    // Control plane only: returns once a Paused buffer's merger has finished its drain (see event_buffer.cpp).
+    void awaitMergerParked() const noexcept;
     int findSlotIndex(SourceId id) const noexcept;
     void mergerLoop();
     void maybeRunWatchdog();

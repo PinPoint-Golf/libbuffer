@@ -660,3 +660,49 @@ TEST(EventBuffer, ConcurrentPublishCountsEveryCall) {
     EXPECT_EQ(published.load(), kProducers * kEach);   // every slot was granted
     EXPECT_EQ(count, static_cast<uint64_t>(kProducers) * kEach);
 }
+
+// ---------------------------------------------------------------------------
+// The control plane is ordered after the merger's drain
+// ---------------------------------------------------------------------------
+
+// ⚠ A RACE THIS PINS (found when the library's TSan preset first ran). The merger reads the source table while it
+// drains (drainAll, on its own thread). Two paths used to let the control thread write that table while the drain
+// was still running, with nothing ordering the two:
+//   1. start() with no sources goes straight to Paused, and the merger's first drain overlaps the first
+//      registerSource() a host makes;
+//   2. pause() stops waiting for the drain after pause_drain_timeout_ms, and a registerSource(), deregisterSource()
+//      or resume() made then writes the table (or clears the rings) under the drain.
+// Under TSan both are reported as data races; without TSan they pass, so this test is only meaningful in the tsan
+// preset. Each case is repeated, on a fresh buffer, so the drain and the registration overlap.
+TEST(EventBuffer, RegistrationRightAfterStartIsOrderedAfterTheMergersDrain) {
+    for (int round = 0; round < 50; ++round) {
+        EventBuffer buf(zeroReorder());
+        buf.start();                                   // no sources: Paused, the merger drains on its own thread
+        const SourceId a = buf.registerSource(makeImu());
+        const SourceId b = buf.registerSource(makeImu());
+        ASSERT_NE(a, kInvalidSourceId);
+        ASSERT_NE(b, kInvalidSourceId);
+        buf.deregisterSource(b);
+        buf.resume();
+        EXPECT_EQ(buf.state(), BufferState::Capturing);
+        buf.stop();
+    }
+}
+
+TEST(EventBuffer, ControlAfterAPauseThatStoppedWaitingIsOrderedAfterTheDrain) {
+    for (int round = 0; round < 50; ++round) {
+        EventBufferConfig cfg = zeroReorder();
+        cfg.pause_drain_timeout_ms = 0;                // pause() returns without waiting for the drain
+        EventBuffer buf(cfg);
+        const SourceId a = buf.registerSource(makeImu());
+        buf.start();
+        writeEvents(buf, a, 20, EventBuffer::nowMicros() - 50'000, 1'000);
+        buf.pause();                                   // the merger may still be draining
+        const SourceId b = buf.registerSource(makeImu());
+        ASSERT_NE(b, kInvalidSourceId);
+        buf.deregisterSource(b);
+        buf.resume();                                  // clears the rings and the index
+        EXPECT_EQ(buf.state(), BufferState::Capturing);
+        buf.stop();
+    }
+}

@@ -6,3 +6,5 @@ race:libbuffer::SourceRing::acquireReadHandle
 race:libbuffer::SourceRing::ReadHandle::validate
 race:libbuffer::SourceRing::ReadHandle::copyBytesRacy
 race:libbuffer::TimelineIndex::tryRead
+# peekTimestamp is the merger's seqlock read of a slot's timestamp: the same generation-checked read as those above.
+race:libbuffer::SourceRing::peekTimestamp
