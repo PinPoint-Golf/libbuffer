@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 PinPoint Golf
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "linux-gcc",   os: ubuntu-latest,  cc: gcc,   cxx: g++,     extra: "" }
+          - { name: "linux-clang", os: ubuntu-latest,  cc: clang, cxx: clang++, extra: "" }
+          - { name: "linux-asan",  os: ubuntu-latest,  cc: clang, cxx: clang++,
+              extra: "-DLIBBUFFER_SANITIZE=address;undefined" }
+          - { name: "linux-tsan",  os: ubuntu-latest,  cc: clang, cxx: clang++,
+              extra: "-DLIBBUFFER_SANITIZE=thread" }
+          - { name: "macos",       os: macos-latest,   cc: clang, cxx: clang++, extra: "" }
+          - { name: "windows",     os: windows-latest, cc: "",    cxx: "",      extra: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: No host names
+        run: cmake -DROOT=. -P cmake/no_host_names.cmake
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug "${{ matrix.extra }}"
+        shell: bash
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+      - name: Build
+        run: cmake --build build --config Debug --parallel
+      - name: Test
+        run: ctest --test-dir build --build-config Debug --output-on-failure
+
+  benchmark:
+    name: latency (release, informational)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake --preset release
+      - run: cmake --build build/release --parallel --target latency_benchmark
+      - run: build/release/tests/latency_benchmark || true
