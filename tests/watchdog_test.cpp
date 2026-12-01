@@ -124,9 +124,8 @@ TEST(Watchdog, NonStalledSourceNoMarker) {
     // A source written every 5 ms for 200 ms must never be marked stalled. If the runner itself holds this thread
     // past the 25 ms threshold, a marker is the watchdog's CORRECT answer, so such an attempt proves nothing: the
     // attempt records its longest gap between writes, and only an attempt whose longest gap stayed under 24 ms (the
-    // threshold less a millisecond for the stamp taken inside the write) is judged. A CI runner's 5 ms sleeps
-    // routinely last 10 to 20 ms, which is still well inside the threshold. Up to five attempts; at least one must
-    // be judged, and every judged one must show no marker.
+    // threshold less a millisecond for the stamp taken inside the write) is judged. Up to five attempts; at least one
+    // must be judged, and every judged one must show no marker.
     int judged = 0;
     for (int attempt = 0; attempt < 5 && judged == 0; ++attempt) {
         EventBuffer buf(watchdogConfig());
@@ -137,8 +136,13 @@ TEST(Watchdog, NonStalledSourceNoMarker) {
         int64_t lastUs = EventBuffer::nowMicros();
         writeOneNow(buf, id);
         auto end = std::chrono::steady_clock::now() + 200ms;
+        auto next = std::chrono::steady_clock::now();
         while (std::chrono::steady_clock::now() < end) {
-            std::this_thread::sleep_for(std::chrono::microseconds(5000));
+            // Paced by the clock, not by sleep_for: on the macOS CI runner a 5 ms sleep lasts about 25 ms (its timer
+            // granularity), which is the stall threshold itself. Yielding until the next 5 ms tick keeps the writes on
+            // time unless the runner preempts this thread, which the gap check below then sees.
+            next += std::chrono::microseconds(5000);
+            while (std::chrono::steady_clock::now() < next) std::this_thread::yield();
             const int64_t nowUs = EventBuffer::nowMicros();
             longestGapUs = std::max(longestGapUs, nowUs - lastUs);
             lastUs = nowUs;
