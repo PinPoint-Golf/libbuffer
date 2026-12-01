@@ -8,6 +8,14 @@
 
 namespace libbuffer {
 
+// MSVC warns (C4324) that a type was padded because of an alignment specifier: here the padding is the point (each
+// atomic on its own cache line), so the warning is silenced for this header's types only, and a consumer building
+// with /WX is unaffected.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
+
 struct alignas(64) SourceStats {
     std::atomic<uint64_t> events_written{0};
     std::atomic<uint64_t> events_overwritten{0};
@@ -33,5 +41,9 @@ struct alignas(64) SourceStats {
 };
 
 static_assert(sizeof(SourceStats) <= 128, "SourceStats must fit in two cache lines");
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 } // namespace libbuffer

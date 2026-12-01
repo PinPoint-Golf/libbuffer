@@ -27,6 +27,14 @@
 
 namespace libbuffer {
 
+// MSVC warns (C4324) that a type was padded because of an alignment specifier: here the padding is the point (each
+// atomic on its own cache line), so the warning is silenced for this header's types only, and a consumer building
+// with /WX is unaffected.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
+
 // The ring-backed PayloadSource (defined in event_buffer.cpp). It pins the rings and owns the window_live_ resume
 // guard, so it needs friend access to those private members.
 class RingSource;
@@ -283,5 +291,9 @@ private:
     void mergerLoop();
     void maybeRunWatchdog();
 };
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 } // namespace libbuffer

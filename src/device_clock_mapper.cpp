@@ -166,7 +166,7 @@ int64_t DeviceClockMapper::publish(int64_t absTargetUs, double slope, int64_t ab
 {
     if (!m_havePub) {
         m_havePub = true;
-        m_pubAbsX = absX; m_pubAbsH = absTargetUs; m_pubSlope = slope;
+        m_pubAbsX = absX; m_pubAbsH = static_cast<long double>(absTargetUs); m_pubSlope = slope;
         m_warmStartAbsX = absX;
     } else {
         // Where the published line puts this frame, and how far the target disagrees.

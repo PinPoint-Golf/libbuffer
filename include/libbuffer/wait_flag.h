@@ -15,6 +15,14 @@
 
 namespace libbuffer {
 
+// MSVC warns (C4324) that a type was padded because of an alignment specifier: here the padding is the point (each
+// atomic on its own cache line), so the warning is silenced for this header's types only, and a consumer building
+// with /WX is unaffected.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
+
 // Platform-abstracted wait-with-timeout on an atomic uint64_t.
 // Linux/Android: spin + sleep loop (std::atomic::wait has no timeout in C++20).
 // Windows:       WaitOnAddress / WakeByAddressAll.
@@ -54,5 +62,9 @@ private:
     mutable std::condition_variable cv_;
 #endif
 };
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 } // namespace libbuffer

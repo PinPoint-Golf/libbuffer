@@ -12,6 +12,14 @@
 
 namespace libbuffer {
 
+// MSVC warns (C4324) that a type was padded because of an alignment specifier: here the padding is the point (each
+// atomic on its own cache line), so the warning is silenced for this header's types only, and a consumer building
+// with /WX is unaffected.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
+
 // Seqlock SPSC ring of IndexEntry. One writer (merger thread), many readers.
 // Capacity must be a power of 2.
 class TimelineIndex {
@@ -63,5 +71,9 @@ private:
     Slot&       slotAt(size_t i)       noexcept { return slots_[i]; }
     const Slot& slotAt(size_t i) const noexcept { return slots_[i]; }
 };
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 } // namespace libbuffer

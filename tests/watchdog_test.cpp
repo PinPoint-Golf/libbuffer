@@ -5,6 +5,7 @@
 #include <libbuffer/source_config.h>
 
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <vector>
@@ -51,6 +52,20 @@ static void writeRecentEvents(EventBuffer& buf, SourceId id,
     }
 }
 
+// One event stamped now: a source that is writing at its expected rate.
+static void writeOneNow(EventBuffer& buf, SourceId id) {
+    auto slot = buf.acquireWriteSlot(id);
+    if (!slot.valid) return;
+    *slot.timestamp_us  = EventBuffer::nowMicros();
+    *slot.bytes_written = 4;
+    buf.publish(id, slot.sequence);
+}
+
+// ⚠ NO FIXED SLEEPS BETWEEN A WRITE AND A CHECK. The stall threshold here is 25 ms, so a runner that oversleeps a
+// fixed wait by that much makes a live source look stalled (a macOS CI runner did exactly that). Where a test needs a
+// source to stay live it keeps writing at the expected rate, and where it waits for a state it polls for it against a
+// generous deadline: the deadline only bounds a failure, it never decides a pass.
+
 // Scan timeline entries and count SourceStalled markers for a given source.
 static int countStalledMarkers(const std::vector<IndexEntry>& entries, SourceId id) {
     int count = 0;
@@ -78,9 +93,9 @@ TEST(Watchdog, StalledSourceEmitsMarker) {
     // Stall threshold = 5 × 5ms = 25ms.
     // Watchdog interval = 10ms.
     // Maximum detection time ≈ 25ms + 10ms + margin = ~45ms.
-    // We wait up to 150ms for generous CI headroom.
+    // We wait up to 1 s for generous CI headroom.
 
-    auto deadline = std::chrono::steady_clock::now() + 150ms;
+    auto deadline = std::chrono::steady_clock::now() + 1000ms;
     bool found_stall = false;
     IndexEntry entry;
     while (std::chrono::steady_clock::now() < deadline) {
@@ -93,7 +108,7 @@ TEST(Watchdog, StalledSourceEmitsMarker) {
         }
     }
 
-    EXPECT_TRUE(found_stall) << "SourceStalled marker was not emitted within 150ms";
+    EXPECT_TRUE(found_stall) << "SourceStalled marker was not emitted within 1 s";
     EXPECT_FALSE(buf.stalledSources().empty());
     EXPECT_EQ(buf.stalledSources()[0], id);
 
@@ -105,32 +120,41 @@ TEST(Watchdog, StalledSourceEmitsMarker) {
 // ---------------------------------------------------------------------------
 
 TEST(Watchdog, NonStalledSourceNoMarker) {
-    EventBuffer buf(watchdogConfig());
-    SourceId id = buf.registerSource(makeImu200());
-    buf.start();
+    // A source written every 5 ms for 200 ms must never be marked stalled. If the runner itself holds this thread
+    // past the 25 ms threshold, a marker is the watchdog's CORRECT answer, so such an attempt proves nothing: the
+    // attempt records its longest gap between writes, and only an attempt whose longest gap stayed under 20 ms is
+    // judged. Up to five attempts; at least one must be judged, and every judged one must show no marker.
+    int judged = 0;
+    for (int attempt = 0; attempt < 5 && judged == 0; ++attempt) {
+        EventBuffer buf(watchdogConfig());
+        SourceId id = buf.registerSource(makeImu200());
+        buf.start();
 
-    [[maybe_unused]] auto sub = buf.subscribe();
-
-    // Write events continuously at 200 Hz for 200ms.
-    auto end = std::chrono::steady_clock::now() + 200ms;
-    while (std::chrono::steady_clock::now() < end) {
-        auto slot = buf.acquireWriteSlot(id);
-        if (slot.valid) {
-            *slot.timestamp_us  = EventBuffer::nowMicros();
-            *slot.bytes_written = 4;
-            buf.publish(id, slot.sequence);
+        int64_t longestGapUs = 0;
+        int64_t lastUs = EventBuffer::nowMicros();
+        writeOneNow(buf, id);
+        auto end = std::chrono::steady_clock::now() + 200ms;
+        while (std::chrono::steady_clock::now() < end) {
+            std::this_thread::sleep_for(std::chrono::microseconds(5000));
+            const int64_t nowUs = EventBuffer::nowMicros();
+            longestGapUs = std::max(longestGapUs, nowUs - lastUs);
+            lastUs = nowUs;
+            writeOneNow(buf, id);
         }
-        std::this_thread::sleep_for(std::chrono::microseconds(5000));
+
+        // Drain and collect all timeline entries.
+        buf.pause();
+        auto all = buf.snapshot(INT64_MIN, INT64_MAX);
+        const bool flagged = !buf.stalledSources().empty();
+        buf.stop();
+
+        if (longestGapUs >= 20'000) continue;   // the runner, not the watchdog: not judged
+        ++judged;
+        EXPECT_EQ(countStalledMarkers(all, id), 0)
+            << "SourceStalled marker appeared for a non-stalled source (longest gap " << longestGapUs << " us)";
+        EXPECT_FALSE(flagged);
     }
-
-    // Drain and collect all timeline entries.
-    buf.pause();
-    auto all = buf.snapshot(INT64_MIN, INT64_MAX);
-    buf.stop();
-
-    EXPECT_EQ(countStalledMarkers(all, id), 0)
-        << "SourceStalled marker appeared for a non-stalled source";
-    EXPECT_TRUE(buf.stalledSources().empty());
+    EXPECT_GT(judged, 0) << "no attempt kept its writes under 20 ms apart: the runner is too loaded to judge";
 }
 
 // ---------------------------------------------------------------------------
@@ -147,33 +171,31 @@ TEST(Watchdog, MultipleSourcesOnlyOneStalls) {
     writeRecentEvents(buf, id0, 10);
     writeRecentEvents(buf, id1, 10);
 
-    // Source 0 keeps writing; source 1 stops.
-    // Run for 150ms — id1 stall (threshold 25ms + watchdog interval 10ms = 35ms)
-    // fires well before the loop ends.
-    // Check stalledSources() IMMEDIATELY after the loop while id0 just wrote
-    // (< 25ms elapsed since last write, so id0 must not appear as stalled).
-    auto end = std::chrono::steady_clock::now() + 150ms;
-    while (std::chrono::steady_clock::now() < end) {
-        auto slot = buf.acquireWriteSlot(id0);
-        if (slot.valid) {
-            *slot.timestamp_us  = EventBuffer::nowMicros();
-            *slot.bytes_written = 4;
-            buf.publish(id0, slot.sequence);
-        }
+    // Source 0 keeps writing at its rate; source 1 stops. Poll, while id0 writes, until the watchdog has flagged
+    // id1 and not id0 (id1's stall fires after its 25 ms threshold plus a 10 ms watchdog interval). id0 is checked
+    // after a pause longer than one watchdog interval since its last write but well inside its threshold, so the
+    // watchdog has seen it live; a runner that oversleeps once can flag it, but the next round clears it (the
+    // watchdog clears a source on its first run after the source writes again).
+    bool id1_stalled = false;
+    bool id0_stalled = true;
+    const auto deadline = std::chrono::steady_clock::now() + 1000ms;
+    while (std::chrono::steady_clock::now() < deadline) {
+        writeOneNow(buf, id0);
         std::this_thread::sleep_for(std::chrono::microseconds(5000));
+        writeOneNow(buf, id0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));   // > one watchdog interval since id0's write
+        writeOneNow(buf, id0);
+        const auto stalled = buf.stalledSources();
+        id1_stalled = false;
+        id0_stalled = false;
+        for (SourceId s : stalled) {
+            if (s == id1) id1_stalled = true;
+            if (s == id0) id0_stalled = true;
+        }
+        if (id1_stalled && !id0_stalled) break;
     }
-
-    // No extra sleep — check before the stall threshold (25ms) can expire for id0.
-    auto stalled = buf.stalledSources();
     buf.stop();
 
-    // id1 must appear as stalled; id0 must not.
-    bool id1_stalled = false;
-    bool id0_stalled = false;
-    for (SourceId s : stalled) {
-        if (s == id1) id1_stalled = true;
-        if (s == id0) id0_stalled = true;
-    }
     EXPECT_TRUE(id1_stalled)  << "Stalled source (id1) was not detected";
     EXPECT_FALSE(id0_stalled) << "Active source (id0) was incorrectly marked stalled";
 }
@@ -192,8 +214,8 @@ TEST(Watchdog, StallClearsAfterRecovery) {
     // Write initial events, then let the source stall.
     writeRecentEvents(buf, id, 5);
 
-    // Wait for stall detection (up to 150ms).
-    auto deadline = std::chrono::steady_clock::now() + 150ms;
+    // Wait for stall detection (up to 1 s).
+    auto deadline = std::chrono::steady_clock::now() + 1000ms;
     bool stall_detected = false;
     IndexEntry entry;
     while (std::chrono::steady_clock::now() < deadline) {
@@ -207,16 +229,21 @@ TEST(Watchdog, StallClearsAfterRecovery) {
     }
     ASSERT_TRUE(stall_detected) << "Prerequisite: stall not detected, cannot test recovery";
 
-    // Resume writing at the correct rate — timestamps must be recent.
-    writeRecentEvents(buf, id, 5);
+    // Resume writing at the expected rate, and keep writing while polling for the stall flag to clear (one watchdog
+    // interval, 10 ms, after the first fresh event). Writing throughout keeps the source live however the runner
+    // schedules this thread, so the source cannot stall a second time before the pause.
+    bool cleared = false;
+    deadline = std::chrono::steady_clock::now() + 1000ms;
+    while (std::chrono::steady_clock::now() < deadline) {
+        writeOneNow(buf, id);
+        if (buf.stalledSources().empty()) { cleared = true; break; }
+        std::this_thread::sleep_for(std::chrono::microseconds(5000));
+    }
+    EXPECT_TRUE(cleared) << "Stall flag was not cleared after recovery";
 
-    // Wait for watchdog_interval_ms × 2 = 20ms for the stall to clear.
-    std::this_thread::sleep_for(30ms);
-
-    EXPECT_TRUE(buf.stalledSources().empty())
-        << "Stall flag was not cleared after recovery";
-
-    // Verify no second SourceStalled marker was emitted for the same stall event.
+    // Stop writing and pause at once, so nothing can stall again before the count. Exactly one SourceStalled marker:
+    // the recovery emitted none.
+    writeOneNow(buf, id);
     buf.pause();
     auto all = buf.snapshot(INT64_MIN, INT64_MAX);
     buf.stop();
@@ -260,13 +287,21 @@ TEST(Watchdog, NoMarkerDuringPause) {
     SourceId id = buf.registerSource(makeImu200());
     buf.start();
 
-    // Write events with recent timestamps so no stall is pending.
+    auto sub = buf.subscribe();
+
+    // Write events with recent timestamps so no stall is pending. They are stamped up to 45 ms ahead, so the source is
+    // not silent for 70 ms after this.
     writeRecentEvents(buf, id, 10);
 
-    // Allow the merger to emit the normal events.
-    std::this_thread::sleep_for(20ms);
-
-    // Pause immediately — stall threshold (25ms) has not elapsed yet.
+    // Pause as soon as the merger has emitted them (a fixed sleep here could outlast that 70 ms on a slow runner and
+    // let a stall fire before the pause).
+    int seen = 0;
+    IndexEntry entry;
+    const auto deadline = std::chrono::steady_clock::now() + 1000ms;
+    while (seen < 10 && std::chrono::steady_clock::now() < deadline)
+        if (sub.waitNext(entry, 1ms) && entry.source_id == id && !(entry.flags & IndexEntryFlags::SourceStalled))
+            ++seen;
+    ASSERT_EQ(seen, 10) << "the merger did not emit the ten events";
     buf.pause();
 
     // Note the timeline size at pause time.

@@ -13,6 +13,14 @@
 
 namespace libbuffer {
 
+// MSVC warns (C4324) that a type was padded because of an alignment specifier: here the padding is the point (each
+// atomic on its own cache line), so the warning is silenced for this header's types only, and a consumer building
+// with /WX is unaffected.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
+
 class SourceRing {
 public:
     SourceRing(SourceId id, size_t slot_count, size_t slot_max_bytes,
@@ -139,5 +147,9 @@ private:
 
     std::atomic<bool>* capturing_{nullptr};
 };
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 } // namespace libbuffer
