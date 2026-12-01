@@ -69,12 +69,13 @@ Embedded, the library builds itself and nothing else: no tests, no `-Werror`, no
 
 ```sh
 cmake --preset dev     && cmake --build build/dev     && ctest --preset dev
-cmake --preset asan    && cmake --build build/asan    && ctest --preset asan    # ASan + UBSan
+cmake --preset san     && cmake --build build/san     && ctest --preset san     # ASan + UBSan
 cmake --preset tsan    && cmake --build build/tsan    && ctest --preset tsan    # TSan
 cmake --preset release && cmake --build build/release && build/release/tests/latency_benchmark
 ```
 
-`LIBBUFFER_SANITIZE` takes a list (`address;undefined`, or `thread`). The seqlock's deliberate, validated races are
+The sanitizers are `LIBBUFFER_ENABLE_ASAN`, `LIBBUFFER_ENABLE_UBSAN` and `LIBBUFFER_ENABLE_TSAN` (TSan on its own), and
+`LIBBUFFER_ENABLE_COVERAGE` builds with gcov (the `cov` preset). The seqlock's deliberate, validated races are
 suppressed by name in `tests/tsan_suppressions.txt`; the test targets set `TSAN_OPTIONS` for you.
 
 `no_host_names` (a ctest, and a CI step) keeps the library general: it fails on the names of the application it was

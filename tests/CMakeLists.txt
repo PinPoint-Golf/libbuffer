@@ -17,7 +17,7 @@ set(LIBBUFFER_TSAN_ENV "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/ts
 
 function(libbuffer_add_test name)
     add_executable(${name} ${name}.cpp)
-    target_link_libraries(${name} PRIVATE libbuffer libbuffer_build_flags libbuffer_sanitize GTest::gtest_main)
+    target_link_libraries(${name} PRIVATE libbuffer libbuffer_build_flags GTest::gtest_main)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "${LIBBUFFER_TSAN_ENV}")
 endfunction()
@@ -35,7 +35,7 @@ libbuffer_add_test(thread_policy_test)
 # latency_benchmark: not a gtest and not a ctest (its numbers are what is read, not a pass). Run it on a Release
 # build (the `release` preset): build/release/tests/latency_benchmark [--merger|--e2e]
 add_executable(latency_benchmark latency_benchmark.cpp)
-target_link_libraries(latency_benchmark PRIVATE libbuffer libbuffer_build_flags libbuffer_sanitize)
+target_link_libraries(latency_benchmark PRIVATE libbuffer libbuffer_build_flags)
 
 # No host application's names in the library (README, "Scope"): the check CI runs, as a ctest too.
 add_test(NAME no_host_names

@@ -16,10 +16,10 @@ jobs:
         include:
           - { name: "linux-gcc",   os: ubuntu-latest,  cc: gcc,   cxx: g++,     extra: "" }
           - { name: "linux-clang", os: ubuntu-latest,  cc: clang, cxx: clang++, extra: "" }
-          - { name: "linux-asan",  os: ubuntu-latest,  cc: clang, cxx: clang++,
-              extra: "-DLIBBUFFER_SANITIZE=address;undefined" }
+          - { name: "linux-san",   os: ubuntu-latest,  cc: clang, cxx: clang++,
+              extra: "-DLIBBUFFER_ENABLE_ASAN=ON -DLIBBUFFER_ENABLE_UBSAN=ON" }
           - { name: "linux-tsan",  os: ubuntu-latest,  cc: clang, cxx: clang++,
-              extra: "-DLIBBUFFER_SANITIZE=thread" }
+              extra: "-DLIBBUFFER_ENABLE_TSAN=ON" }
           - { name: "macos",       os: macos-latest,   cc: clang, cxx: clang++, extra: "" }
           - { name: "windows",     os: windows-latest, cc: "",    cxx: "",      extra: "" }
     steps:
@@ -27,7 +27,7 @@ jobs:
       - name: No host names
         run: cmake -DROOT=. -P cmake/no_host_names.cmake
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug "${{ matrix.extra }}"
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug ${{ matrix.extra }}
         shell: bash
         env:
           CC: ${{ matrix.cc }}

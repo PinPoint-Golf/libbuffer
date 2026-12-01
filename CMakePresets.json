@@ -1,25 +1,77 @@
 {
   "version": 3,
   "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "vendor": {
+    "spdx": {
+      "SPDX-License-Identifier": "MIT",
+      "copyright": "Copyright (C) 2026 PinPoint Golf",
+      "note": "JSON carries no comment syntax; `vendor` is the presets schema's own escape hatch for data CMake must ignore."
+    }
+  },
   "configurePresets": [
-    { "name": "dev",     "displayName": "Debug, warnings as errors", "binaryDir": "${sourceDir}/build/dev",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
-    { "name": "asan",    "displayName": "Debug + ASan + UBSan", "binaryDir": "${sourceDir}/build/asan",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "LIBBUFFER_SANITIZE": "address;undefined" } },
-    { "name": "tsan",    "displayName": "Debug + TSan", "binaryDir": "${sourceDir}/build/tsan",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "LIBBUFFER_SANITIZE": "thread" } },
-    { "name": "release", "displayName": "Release: the build the latency benchmark is measured in",
-      "binaryDir": "${sourceDir}/build/release", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } }
+    {
+      "name": "dev",
+      "displayName": "Debug, warnings as errors",
+      "binaryDir": "${sourceDir}/build/dev",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "san",
+      "displayName": "Debug + ASan + UBSan",
+      "binaryDir": "${sourceDir}/build/san",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LIBBUFFER_ENABLE_ASAN": "ON",
+        "LIBBUFFER_ENABLE_UBSAN": "ON"
+      }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Debug + TSan",
+      "description": "ThreadSanitizer, on its own (it cannot be combined with ASan). The tests set TSAN_OPTIONS to tests/tsan_suppressions.txt.",
+      "binaryDir": "${sourceDir}/build/tsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LIBBUFFER_ENABLE_TSAN": "ON"
+      }
+    },
+    {
+      "name": "cov",
+      "displayName": "Debug + gcov",
+      "binaryDir": "${sourceDir}/build/cov",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LIBBUFFER_ENABLE_COVERAGE": "ON"
+      }
+    },
+    {
+      "name": "rel",
+      "displayName": "RelWithDebInfo — optimised, keeps debug info",
+      "description": "The build to configure when an optimised fault needs a symbolised stack. Not the shipping artefact; that is `release`.",
+      "binaryDir": "${sourceDir}/build/rel",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+    },
+    {
+      "name": "release",
+      "displayName": "Release — optimised, no debug info",
+      "description": "-O3 -DNDEBUG: the build the latency benchmark is measured in.",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    }
   ],
   "buildPresets": [
-    { "name": "dev",     "configurePreset": "dev" },
-    { "name": "asan",    "configurePreset": "asan" },
-    { "name": "tsan",    "configurePreset": "tsan" },
-    { "name": "release", "configurePreset": "release" }
+    { "name": "dev",     "configurePreset": "dev",     "jobs": 4 },
+    { "name": "san",     "configurePreset": "san",     "jobs": 4 },
+    { "name": "tsan",    "configurePreset": "tsan",    "jobs": 4 },
+    { "name": "cov",     "configurePreset": "cov",     "jobs": 4 },
+    { "name": "rel",     "configurePreset": "rel",     "jobs": 4 },
+    { "name": "release", "configurePreset": "release", "jobs": 4 }
   ],
   "testPresets": [
     { "name": "dev",  "configurePreset": "dev",  "output": { "outputOnFailure": true } },
-    { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } },
-    { "name": "tsan", "configurePreset": "tsan", "output": { "outputOnFailure": true } }
+    { "name": "san",  "configurePreset": "san",  "output": { "outputOnFailure": true } },
+    { "name": "tsan", "configurePreset": "tsan", "output": { "outputOnFailure": true } },
+    { "name": "cov",  "configurePreset": "cov",  "output": { "outputOnFailure": true } },
+    { "name": "rel",  "configurePreset": "rel",  "output": { "outputOnFailure": true } }
   ]
 }
