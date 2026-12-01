@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <thread>
 #include <vector>
 
@@ -122,8 +123,10 @@ TEST(Watchdog, StalledSourceEmitsMarker) {
 TEST(Watchdog, NonStalledSourceNoMarker) {
     // A source written every 5 ms for 200 ms must never be marked stalled. If the runner itself holds this thread
     // past the 25 ms threshold, a marker is the watchdog's CORRECT answer, so such an attempt proves nothing: the
-    // attempt records its longest gap between writes, and only an attempt whose longest gap stayed under 20 ms is
-    // judged. Up to five attempts; at least one must be judged, and every judged one must show no marker.
+    // attempt records its longest gap between writes, and only an attempt whose longest gap stayed under 24 ms (the
+    // threshold less a millisecond for the stamp taken inside the write) is judged. A CI runner's 5 ms sleeps
+    // routinely last 10 to 20 ms, which is still well inside the threshold. Up to five attempts; at least one must
+    // be judged, and every judged one must show no marker.
     int judged = 0;
     for (int attempt = 0; attempt < 5 && judged == 0; ++attempt) {
         EventBuffer buf(watchdogConfig());
@@ -148,13 +151,15 @@ TEST(Watchdog, NonStalledSourceNoMarker) {
         const bool flagged = !buf.stalledSources().empty();
         buf.stop();
 
-        if (longestGapUs >= 20'000) continue;   // the runner, not the watchdog: not judged
+        std::printf("[ watchdog ] attempt %d: longest gap between writes %lld us\n", attempt + 1,
+                    static_cast<long long>(longestGapUs));
+        if (longestGapUs >= 24'000) continue;   // the runner, not the watchdog: not judged
         ++judged;
         EXPECT_EQ(countStalledMarkers(all, id), 0)
             << "SourceStalled marker appeared for a non-stalled source (longest gap " << longestGapUs << " us)";
         EXPECT_FALSE(flagged);
     }
-    EXPECT_GT(judged, 0) << "no attempt kept its writes under 20 ms apart: the runner is too loaded to judge";
+    EXPECT_GT(judged, 0) << "no attempt kept its writes under 24 ms apart: the runner is too loaded to judge";
 }
 
 // ---------------------------------------------------------------------------
